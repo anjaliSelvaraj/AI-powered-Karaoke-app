@@ -4,7 +4,7 @@ import os
 import sys
 import subprocess
 
-def separate_vocals(input_song_path, output_dir):
+def separate_vocals(input_song_path, output_dir, custom_name=None):
     # Helper to combine stems into instrumental
     def combine_stems_to_instrumental(stem_dir, output_path):
         stems = ['bass.wav', 'drums.wav', 'other.wav']
@@ -53,9 +53,14 @@ def separate_vocals(input_song_path, output_dir):
             sys.exit(1)
 
     # Demucs outputs to output_dir/htdemucs/song_name/{stems}
-    song_name = os.path.splitext(os.path.basename(input_song_path))[0]
+    song_name = custom_name if custom_name else os.path.splitext(os.path.basename(input_song_path))[0]
     demucs_output_dir = os.path.join(output_dir, 'htdemucs', song_name)
-    if os.path.exists(demucs_output_dir):
+
+    # Check if all required stem files exist (not just the directory)
+    required_stems = ['vocals.wav', 'bass.wav', 'drums.wav', 'other.wav']
+    stems_exist = all(os.path.exists(os.path.join(demucs_output_dir, stem)) for stem in required_stems)
+
+    if stems_exist:
         print(f"Demucs output already exists for {song_name}, skipping separation.")
     else:
         # Run Demucs to separate sources
@@ -87,22 +92,33 @@ def separate_vocals(input_song_path, output_dir):
     return instrumental_path, vocals_path
 
 if __name__ == "__main__":
-    # Process all songs in ../resources/songs (resources is now outside src)
-    base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
-    songs_dir = os.path.join(base_dir, 'resources', 'songs')
-    output_folder = os.path.join(base_dir, 'resources', 'final')
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Separate vocals from instrumental using Demucs")
+    parser.add_argument("input_song", help="Path to input song file")
+    parser.add_argument("--output", "-o", default=None, help="Output directory (default: ../resources/final)")
+    parser.add_argument("--name", "-n", default=None, help="Custom name for output directory")
+
+    args = parser.parse_args()
+
+    if args.output is None:
+        # Default output directory
+        base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+        output_folder = os.path.join(base_dir, 'resources', 'final')
+    else:
+        output_folder = args.output
+
     os.makedirs(output_folder, exist_ok=True)
-    if not os.path.exists(songs_dir):
-        print(f"Songs directory {songs_dir} does not exist. Please check the path.")
+
+    if not os.path.exists(args.input_song):
+        print(f"Input song {args.input_song} does not exist.")
         sys.exit(1)
 
-    for filename in os.listdir(songs_dir):
-        if filename.lower().endswith(('.mp3', '.wav', '.flac', '.ogg', '.m4a')):
-            input_song = os.path.join(songs_dir, filename)
-            print(f"Processing: {input_song}")
-            try:
-                instrumental, vocals = separate_vocals(input_song, output_folder)
-                print(f"Instrumental saved at: {instrumental}")
-                print(f"Vocals saved at: {vocals} (can be passed to Whisper AI)")
-            except Exception as e:
-                print(f"Error processing {filename}: {e}")
+    print(f"Processing: {args.input_song}")
+    try:
+        instrumental, vocals = separate_vocals(args.input_song, output_folder, custom_name=args.name)
+        print(f"Instrumental saved at: {instrumental}")
+        print(f"Vocals saved at: {vocals} (can be passed to Whisper AI)")
+    except Exception as e:
+        print(f"Error processing {args.input_song}: {e}")
+        sys.exit(1)

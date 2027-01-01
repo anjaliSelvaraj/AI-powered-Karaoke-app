@@ -1,10 +1,23 @@
 # For lyrics transcription
 openai-whisper
+transformers
+huggingface-hub
 
 # Demucs and dependencies for music source separation
 demucs
+# For GPU support, install torch and torchaudio with CUDA (see https://pytorch.org/get-started/locally/)
 torch
 torchaudio
+torchcodec
 numpy
 soundfile
+
+# For web server
+flask
+flask-socketio
+python-socketio
+
+# For OpenAI API
+openai
+python-dotenv
 ffmpeg-python

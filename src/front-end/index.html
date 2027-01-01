@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Karaoke Player</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #222; color: #eee; }
+        .lyrics { margin-top: 20px; font-size: 1.2em; }
+        .highlight { background: #ffd700; color: #222; padding: 2px 4px; border-radius: 4px; }
+        #audio-player { width: 100%; margin-top: 20px; }
+        #upload-section { margin-bottom: 20px; padding: 20px; background: #333; border-radius: 8px; }
+        #upload-section input, #upload-section button { margin: 5px; padding: 8px; }
+        #upload-section button { background: #4CAF50; color: white; border: none; cursor: pointer; }
+        #upload-section button:hover { background: #45a049; }
+        .notification { animation: slideIn 0.3s ease-out; }
+        @keyframes slideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
+        @keyframes slideOut { from { transform: translateX(0); } to { transform: translateX(100%); } }
+    </style>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+</head>
+<body>
+    <h1>Karaoke Player</h1>
+
+    <div id="upload-section">
+        <h2>Upload New Song</h2>
+        <input type="file" id="song-upload" accept=".mp3,.wav,.flac">
+        <button id="upload-btn">Upload & Process</button>
+        <div id="upload-status"></div>
+    </div>
+
+    <label for="song-select">Choose a song:</label>
+    <select id="song-select">
+    </select>
+    <audio id="audio-player" controls>
+        Your browser does not support the audio element.
+    </audio>
+    <div class="lyrics" id="lyrics"></div>
+
+    <script>
+    const socket = io();
+
+    let currentLyrics = [];
+
+    // Socket.IO event handlers
+    socket.on('processing_started', (data) => {
+        showNotification(`Started processing song ${data.song_id}`, 'info');
+    });
+
+    socket.on('processing_update', (data) => {
+        showNotification(`${data.step}: ${data.message}`, 'info');
+    });
+
+    socket.on('processing_complete', (data) => {
+        showNotification(data.message, 'success');
+        loadSongs(); // Refresh song list
+    });
+
+    socket.on('songs_updated', () => {
+        loadSongs(); // Refresh song list when any song processing completes
+    });
+
+    socket.on('processing_error', (data) => {
+        showNotification(`Error: ${data.error}`, 'error');
+    });
+
+    function showNotification(message, type) {
+        const notification = document.createElement('div');
+        notification.className = `notification ${type}`;
+        notification.textContent = message;
+        notification.style.cssText = `
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            padding: 10px 20px;
+            border-radius: 5px;
+            color: white;
+            z-index: 1000;
+            animation: slideIn 0.3s ease-out;
+        `;
+
+        if (type === 'success') notification.style.backgroundColor = '#4CAF50';
+        else if (type === 'error') notification.style.backgroundColor = '#f44336';
+        else notification.style.backgroundColor = '#2196F3';
+
+        document.body.appendChild(notification);
+
+        setTimeout(() => {
+            notification.style.animation = 'slideOut 0.3s ease-out';
+            setTimeout(() => notification.remove(), 300);
+        }, 3000);
+    }
+
+    // Load lyrics.txt and parse
+    async function loadLyrics(songName) {
+        const response = await fetch(`/resources/final/htdemucs/${songName}/lyrics.txt`);
+        const text = await response.text();
+        const lines = text.split('\n').filter(line => line.trim());
+        return lines.map(line => {
+            const match = line.match(/\[(\d+\.\d+)\s*-\s*(\d+\.\d+)\]\s*(.*)/);
+            if (match) {
+                return {
+                    start: parseFloat(match[1]),
+                    end: parseFloat(match[2]),
+                    text: match[3]
+                };
+            }
+            return null;
+        }).filter(Boolean);
+    }
+
+    function renderLyrics(lyrics, currentTime) {
+        const lyricsDiv = document.getElementById('lyrics');
+        lyricsDiv.innerHTML = lyrics.map(seg => {
+            if (currentTime >= seg.start && currentTime <= seg.end) {
+                return `<span class="highlight">${seg.text}</span>`;
+            } else {
+                return `<span>${seg.text}</span>`;
+            }
+        }).join('<br>');
+    }
+
+    async function setupKaraoke(songName) {
+        currentLyrics = await loadLyrics(songName);
+        const audio = document.getElementById('audio-player');
+        audio.src = `/resources/final/htdemucs/${songName}/instrumental.wav`;
+        renderLyrics(currentLyrics, 0);
+        audio.addEventListener('timeupdate', () => {
+            renderLyrics(currentLyrics, audio.currentTime);
+        });
+    }
+
+    async function loadSongs() {
+        const response = await fetch('/api/songs');
+        const songs = await response.json();
+        const select = document.getElementById('song-select');
+        select.innerHTML = '';
+        songs.forEach(song => {
+            const option = document.createElement('option');
+            option.value = song;
+            option.textContent = song;
+            select.appendChild(option);
+        });
+        if (songs.length > 0) {
+            setupKaraoke(songs[0]);
+        }
+    }
+
+    // Upload functionality
+    document.getElementById('upload-btn').addEventListener('click', async () => {
+        const fileInput = document.getElementById('song-upload');
+        const file = fileInput.files[0];
+
+        if (!file) {
+            showNotification('Please select a file to upload', 'error');
+            return;
+        }
+
+        const formData = new FormData();
+        formData.append('file', file);
+
+        try {
+            const response = await fetch('/upload', {
+                method: 'POST',
+                body: formData
+            });
+
+            const result = await response.json();
+
+            if (response.ok) {
+                showNotification(result.message, 'success');
+                fileInput.value = ''; // Clear file input
+            } else {
+                showNotification(result.error, 'error');
+            }
+        } catch (error) {
+            showNotification('Upload failed: ' + error.message, 'error');
+        }
+    });
+
+    document.getElementById('song-select').addEventListener('change', (event) => {
+        const selectedSong = event.target.value;
+        setupKaraoke(selectedSong);
+    });
+
+    // Load songs and initialize
+    loadSongs();
+    </script>
+</body>
+</html>
